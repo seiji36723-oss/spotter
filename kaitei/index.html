@@ -1668,7 +1668,10 @@ button { cursor: pointer; }
     return m;
   }
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-  const todayIso = () => formatDateISO(new Date());
+  // 日付が変わるのは朝4時（夜中の0時〜4時は、まだ前の日）
+  const DAY_START_H = 4;
+  const dayDate = (t = Date.now()) => new Date(t - DAY_START_H * 3600e3);
+  const todayIso = () => formatDateISO(dayDate());
   const isoAdd = (iso, n) => formatDateISO(addDays(isoToDate(iso), n));
 
   // ── 記録から読む ──
@@ -1773,7 +1776,7 @@ button { cursor: pointer; }
         unit: it.rx.unit,
         sets: it.sets.filter((x) => x.done).map((x) => (it.rx.unit === "min" ? { m: x.m } : { w: x.w, r: x.r })),
       })).filter((it) => it.sets.length);
-      const kept = { v: 5, id: "s" + endedAt.toString(36), date: formatDateISO(new Date(startedAt)), type: cur.type === "off" ? "home" : cur.type === "strength" ? "strength" : "cardio", day: cur.day, interval: !!cur.interval, startedAt, endedAt, items };
+      const kept = { v: 5, id: "s" + endedAt.toString(36), date: formatDateISO(dayDate(startedAt)), type: cur.type === "off" ? "home" : cur.type === "strength" ? "strength" : "cardio", day: cur.day, interval: !!cur.interval, startedAt, endedAt, items };
       if (validSession(kept)) { logs.push(kept); saveLogs(); }
     }
     cur = null;
@@ -1901,14 +1904,14 @@ button { cursor: pointer; }
     })).filter((it) => it.sets.length);
     const startedAt = c.startedAt || c.createdAt;
     const type = c.type === "off" ? "home" : c.type === "strength" ? "strength" : "cardio";
-    return { v: 5, id: "s" + endedAt.toString(36), date: formatDateISO(new Date(startedAt)), type, day: c.day, interval: !!c.interval, startedAt, endedAt, items };
+    return { v: 5, id: "s" + endedAt.toString(36), date: formatDateISO(dayDate(startedAt)), type, day: c.day, interval: !!c.interval, startedAt, endedAt, items };
   }
   // 今日のメニューを用意する。前の日に途中まで記録して終えていなければ、その日の分として保存
   const KEEP_MS = 3 * 3600e3; // 記録中とみなす時間（最後に完了を押してから）
   function ensureToday() {
     const today = todayIso();
     if (cur && cur.date !== today) {
-      // 0時をまたいでも、記録中ならそのまま続ける（記録は始めた日の分になる）
+      // 日付が変わっても（朝4時）、記録中ならそのまま続ける（記録は始めた日の分になる）
       if (anyDone() && cur.lastAt && Date.now() - cur.lastAt < KEEP_MS) return;
       if (anyDone()) {
         // 終わりの時刻は、最後に完了を押した時刻（なければ見積もり）
@@ -2692,7 +2695,7 @@ button { cursor: pointer; }
   const WP_LABEL = { cardio: "有酸素", rest: "休み", off: "家で", skip: "お休み" };
   function weekPlan(off) {
     const today = todayIso();
-    const mon = isoAdd(formatDateISO(mondayOf(new Date())), off * 7);
+    const mon = isoAdd(formatDateISO(mondayOf(dayDate())), off * 7);
     const end = isoAdd(mon, 6);
     const doneOnDay = (d) => logs.filter((s) => s.date === d && ["strength", "cardio", "home"].includes(sessionType(s)));
     const plan = {};
@@ -2762,7 +2765,7 @@ button { cursor: pointer; }
     setTimeout(ftTick, 0); // タイマーの表示を今の状態に
     setTimeout(tickStat, 0);
     ensureToday();
-    const now = new Date();
+    const now = dayDate(); // 表示する日付（朝4時まで前の日）
     const today = todayIso();
     const t = cur.type;
     const doneItems = cur.items.filter(itemDone).length;
@@ -2772,7 +2775,7 @@ button { cursor: pointer; }
       : `<span class="dh-parts">${cur.skip ? SKIP_LABEL[cur.skip] : t === "cardio" ? "有酸素だけの日" : t === "off" ? "雨の日・家でやる" : "完全休息の日"}</span>`;
     const tags = [cur.mode && MODES[cur.mode] && cur.mode !== "normal" ? MODES[cur.mode].name : "", cur.optional ? "任意" : "", cur.override ? "手で変更" : ""].filter(Boolean).map((x) => `<span class="dh-mode">${x}</span>`).join("");
     // 夕方になっても歩数が少ない日は、いちばん上で促す
-    const walkNudge = now.getHours() >= 17 && !walkedToday() && !restToday() ? `<p class="nudge">夕方です。早歩き${WALK.min}分（${WALK.speed}）がまだです</p>` : "";
+    const walkNudge = new Date().getHours() >= 17 && !walkedToday() && !restToday() ? `<p class="nudge">夕方です。早歩き${WALK.min}分（${WALK.speed}）がまだです</p>` : "";
     // 週1回：体重を測る日
     const lastBody = body.length ? body.map((b) => b.date).sort().pop() : null;
     const bodyNudge = !lastBody || daysBetween(lastBody, today) >= 7 ? `<button type="button" class="nudge link-like" data-act="goto-body">今日は体重を測る日 ›</button>` : "";
@@ -3013,7 +3016,7 @@ button { cursor: pointer; }
   }
 
   function renderLog() {
-    const today = new Date();
+    const today = dayDate();
     today.setHours(0, 0, 0, 0);
     const tIso = formatDateISO(today);
     const byDate = {};
