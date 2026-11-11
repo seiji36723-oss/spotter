@@ -1594,12 +1594,13 @@ button { cursor: pointer; }
 
   // ── 状態 ──
   const SETTINGS_VER = 4; // 4: チョコザップの12台（器具の設定はそのまま使う）
-  const defaultSettings = () => ({ v: SETTINGS_VER, minutes: 60, course: "belly", gym: "choco", equip: Object.fromEntries(ALL_EQUIP.map((q) => [q.id, true])) });
+  const defaultSettings = () => ({ v: SETTINGS_VER, minutes: 60, pkAuto: true, course: "belly", gym: "choco", equip: Object.fromEntries(ALL_EQUIP.map((q) => [q.id, true])) });
   const savedSettings = load(LS.settings, {});
   const settings = savedSettings.v === SETTINGS_VER ? Object.assign(defaultSettings(), savedSettings) : defaultSettings();
   settings.equip = Object.fromEntries(ALL_EQUIP.map((q) => [q.id, settings.equip[q.id] !== false]));
   if (!GYMS[settings.gym]) settings.gym = "choco";
   if (!MINUTES.includes(settings.minutes)) settings.minutes = 60;
+  if (typeof settings.pkAuto !== "boolean") settings.pkAuto = true; // プランクの2セット目から：true＝休憩のあと自動で始める、false＝▶ で始める
   if (!COURSES[settings.course]) settings.course = "belly";
   Object.assign(LS, { off: "cz_off", walk: "cz_walk", body: "cz_body", nudge: "cz_nudge" });
   let logs = load(LS.logs, []);
@@ -1667,7 +1668,10 @@ button { cursor: pointer; }
     return m;
   }
   const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-  const todayIso = () => formatDateISO(new Date());
+  // 日付が変わるのは朝4時（夜中の0時〜4時は、まだ前の日）
+  const DAY_START_H = 4;
+  const dayDate = (t = Date.now()) => new Date(t - DAY_START_H * 3600e3);
+  const todayIso = () => formatDateISO(dayDate());
   const isoAdd = (iso, n) => formatDateISO(addDays(isoToDate(iso), n));
 
   // ── 記録から読む ──
@@ -1772,7 +1776,7 @@ button { cursor: pointer; }
         unit: it.rx.unit,
         sets: it.sets.filter((x) => x.done).map((x) => (it.rx.unit === "min" ? { m: x.m } : { w: x.w, r: x.r })),
       })).filter((it) => it.sets.length);
-      const kept = { v: 5, id: "s" + endedAt.toString(36), date: formatDateISO(new Date(startedAt)), type: cur.type === "off" ? "home" : cur.type === "strength" ? "strength" : "cardio", day: cur.day, interval: !!cur.interval, startedAt, endedAt, items };
+      const kept = { v: 5, id: "s" + endedAt.toString(36), date: formatDateISO(dayDate(startedAt)), type: cur.type === "off" ? "home" : cur.type === "strength" ? "strength" : "cardio", day: cur.day, interval: !!cur.interval, startedAt, endedAt, items };
       if (validSession(kept)) { logs.push(kept); saveLogs(); }
     }
     cur = null;
@@ -1900,14 +1904,14 @@ button { cursor: pointer; }
     })).filter((it) => it.sets.length);
     const startedAt = c.startedAt || c.createdAt;
     const type = c.type === "off" ? "home" : c.type === "strength" ? "strength" : "cardio";
-    return { v: 5, id: "s" + endedAt.toString(36), date: formatDateISO(new Date(startedAt)), type, day: c.day, interval: !!c.interval, startedAt, endedAt, items };
+    return { v: 5, id: "s" + endedAt.toString(36), date: formatDateISO(dayDate(startedAt)), type, day: c.day, interval: !!c.interval, startedAt, endedAt, items };
   }
   // 今日のメニューを用意する。前の日に途中まで記録して終えていなければ、その日の分として保存
   const KEEP_MS = 3 * 3600e3; // 記録中とみなす時間（最後に完了を押してから）
   function ensureToday() {
     const today = todayIso();
     if (cur && cur.date !== today) {
-      // 0時をまたいでも、記録中ならそのまま続ける（記録は始めた日の分になる）
+      // 日付が変わっても（朝4時）、記録中ならそのまま続ける（記録は始めた日の分になる）
       if (anyDone() && cur.lastAt && Date.now() - cur.lastAt < KEEP_MS) return;
       if (anyDone()) {
         // 終わりの時刻は、最後に完了を押した時刻（なければ見積もり）
@@ -2004,6 +2008,29 @@ button { cursor: pointer; }
       }
     } catch (e) { /* 鳴らせなくても続ける */ }
   }
+  // 大きめの音（どれも同じ大きさで、長さで聞き分ける）：parts = [[鳴り始め（秒後）, 長さ（秒）], …]
+  function loudTone(parts, hz = 1050) {
+    if (!audioCtx) return;
+    try {
+      parts.forEach(([at, len]) => {
+        const t0 = audioCtx.currentTime + at;
+        const o = audioCtx.createOscillator();
+        const g = audioCtx.createGain();
+        o.type = "square";
+        o.frequency.value = hz;
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.exponentialRampToValueAtTime(0.5, t0 + 0.01);
+        g.gain.setValueAtTime(0.5, t0 + len - 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + len);
+        o.connect(g).connect(audioCtx.destination);
+        o.start(t0);
+        o.stop(t0 + len + 0.01);
+      });
+    } catch (e) { /* 鳴らせなくても続ける */ }
+  }
+  const longBeep = () => loudTone([[0, 3]]); // プランクの時間になった：「ピーーー」と3秒
+  const restEndBeep = () => loudTone([[0, 1]], 520); // 休憩の終わり：低めの「ビー」を1秒
+  function restEnd() { restEndBeep(); try { if (navigator.vibrate) navigator.vibrate([600]); } catch (e) { /* 対応していない端末 */ } }
   // 通知（許可されている時だけ）。アプリ版はサービスワーカー経由で出す
   function notify(title, text) {
     try {
@@ -2081,7 +2108,7 @@ button { cursor: pointer; }
     const e = Math.max(0, (Math.min(p.pausedAt || now, now) - p.t0) / 1000);
     let s = 0;
     while (s < segs.length && e >= starts[s] + segs[s].len) s++;
-    const upJ = []; let lastEnd = 0;
+    const upJ = (Array.isArray(p.up) ? p.up.filter((j) => Number.isInteger(j) && j < it.sets.length) : []); let lastEnd = 0; // up：前の計測で時間になったセット
     for (let q = 0; q < s; q++) if (segs[q].ph === "set") { upJ.push(js[segs[q].k]); lastEnd = p.t0 + (starts[q] + segs[q].len) * 1000; }
     return { p, it, now, js, segs, starts, e, s, fin: s >= segs.length, upJ, lastEnd };
   }
@@ -2167,11 +2194,16 @@ button { cursor: pointer; }
   }
   function pkStart(i) {
     const it = cur.items[i];
+    // 前の計測で時間になって、まだ完了を押していないセット（光っている完了）は、計り直さずに光ったまま引きつぐ
+    const old = cur.pk;
+    const up = pkOk(old) && old.exId === it.exId ? pkCalc(old, it, Date.now()).upJ.filter((j) => !it.sets[j].done) : [];
     delete cur.pk; pkEnd(); ftReset(); // 右上の「0から数える」はいったん止める
-    const js = [], secs = [];
-    it.sets.forEach((x, j) => { if (!x.done) { js.push(j); secs.push(Math.max(1, Math.min(3600, Number(x.r) || 20))); } });
+    let js = [], secs = [];
+    it.sets.forEach((x, j) => { if (!x.done && !up.includes(j)) { js.push(j); secs.push(Math.max(1, Math.min(3600, Number(x.r) || 20))); } });
     if (!js.length) return;
-    cur.pk = { exId: it.exId, js, secs, rs: (REST_SEC[EX[it.exId].kind] || 90) + (it.restExtra || 0), t0: Date.now(), pausedAt: 0, ack: [] };
+    const man = !settings.pkAuto, more = js.length > 1; // ▶ で始める設定：いまのセットと、そのあとの休憩だけ計る
+    if (man) { js = js.slice(0, 1); secs = secs.slice(0, 1); }
+    cur.pk = { exId: it.exId, js, secs, rs: (REST_SEC[EX[it.exId].kind] || 90) + (it.restExtra || 0), t0: Date.now(), pausedAt: 0, ack: [], up, man, tr: man && more };
     pkRun(); pkLoop();
   }
   function pkToggle() {
@@ -2193,14 +2225,22 @@ button { cursor: pointer; }
     const grew = !first && a.upJ.length > pkSeen.n;
     if (first) pkSeen = { key, n: a.upJ.length, at: now }; else { pkSeen.at = now; if (grew) pkSeen.n = a.upJ.length; }
     if (grew) { // セットの時間になった：音・振動（20秒以上前なら鳴らさない）と、完了ボタンを光らせる
-      if (now - a.lastEnd < 20000) alarm("プランク", `${a.upJ[a.upJ.length - 1] + 1}セット目、時間です`);
+      if (now - a.lastEnd < 20000 && !NATIVE) { // Android アプリではアプリ側が鳴らす
+        longBeep();
+        try { if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400, 150, 400]); } catch (e) { /* 対応していない端末 */ }
+        if (document.hidden) notify("プランク", `${a.upJ[a.upJ.length - 1] + 1}セット目、時間です`);
+      }
       if (tab === "menu") renderMenu();
     }
-    if (a.fin) { pkEnd(); return false; } // 全部計り終わった：右上は「0から数える」に戻る
+    if (a.fin) { // 全部計り終わった：右上は「0から数える」に戻る
+      const end = p.t0 + (a.starts[a.segs.length - 1] + a.segs[a.segs.length - 1].len) * 1000;
+      if (p.man && p.tr && now - end < 5000 && restRung !== end) { restRung = end; if (!NATIVE) restEnd(); } // ▶ で始める設定：休憩の終わり
+      pkEnd(); return false;
+    }
     if (!pkLive) pkRun(); // −セットで終わった形にしたあと ＋セットで時間の中に戻った：動かし直す
     const g = a.segs[a.s], left = Math.max(1, Math.ceil(g.len - (a.e - a.starts[a.s])));
     const bk = `${a.s}:${left}`;
-    if (g.ph === "prep" && bk !== pkBeepKey && !p.pausedAt) beep(1); // 3・2・1 の短い音
+    if (g.ph === "prep" && bk !== pkBeepKey && !p.pausedAt && !NATIVE) beep(1); // 3・2・1 の短い音（Android アプリではアプリ側が鳴らす）
     pkBeepKey = bk;
     const tm = $("#ftTime"), pill = $("#ftPill"), go = $("#ftGo");
     $("#ftLab").textContent = g.ph === "prep" ? "準備" : g.ph === "set" ? `${a.js[g.k] + 1}/${it.sets.length}` : "休憩";
@@ -2211,6 +2251,18 @@ button { cursor: pointer; }
     go.setAttribute("aria-label", p.pausedAt ? "プランクを再開" : "プランクを一時停止");
     $("#ftHint").hidden = !(pkNeedTap && !p.pausedAt);
     return true;
+  }
+  // セットの完了ボタン：完了と未完了を切りかえる
+  function toggleSet(i, j) {
+    const st = cur.items[i].sets[j];
+    st.done = !st.done;
+    if (st.done) cur.lastAt = Date.now();
+    if (cur.focus === i && itemDone(cur.items[i])) cur.focus = null;
+    if (st.done && !cur.startedAt) cur.startedAt = Date.now();
+    if (st.done) pkSkip(cur.items[i], j); // 計っているセットなら、そこで打ち切って次の段階へ
+    pkAck(cur.items[i], [j]); // 光っていた完了ボタンは押したら消える
+    if (st.done) markRest(i); else clearRest(); // セットを終えたら、上のバーが休憩中になる
+    saveCur(); renderMenu();
   }
   // 種目の ▶：押した時からトレーニング中（始める前でも休憩中でも）。秒の種目は、残りのセットを続けて計る
   function startItem(i) {
@@ -2229,6 +2281,7 @@ button { cursor: pointer; }
     if (a && !a.fin) {
       const g = a.segs[a.s];
       if (g.ph === "set") return; // セット中は「完了」で打ち切る
+      if (g.ph === "rest" && a.p.man) { startItem(cur.items.indexOf(a.it)); tickStat(); return; } // ▶ で始める設定：休憩を飛ばして次のセットへ
       a.p.t0 -= (a.starts[a.s] + g.len - a.e) * 1000;
       saveCur(); pkRun(); pkLoop(); tickStat();
       return;
@@ -2238,6 +2291,75 @@ button { cursor: pointer; }
     startItem(k);
     tickStat();
   }
+  // ── Android アプリの通知（ロック画面・通知センター）：いまの状態と、この先の段階の時刻を渡す ──
+  // 渡すもの：segs = [{ s:始まる時刻, e:終わる時刻（0は終わりなし）, t:見出し, n:種目など, down:残りを数える, beep:3・2・1, alarm:終わりで音と振動, restEnd:終わりで休憩の終わりの音, acts:[ボタン] }]
+  // ボタン：start（▶）・done（完了）・skip（飛ばす）・pause（一時停止／再開）。押すと window.spotterAction に届く
+  const NATIVE = window.SpotterNative && typeof window.SpotterNative.update === "function" ? window.SpotterNative : null;
+  let nativeLast = "";
+  function nativeState() {
+    if (!cur || !cur.startedAt || !cur.items.length || cur.items.every(itemDone)) return { segs: [] };
+    const nm = (it) => EX[it.exId].name.replace(/（.*）/, "");
+    const nextNo = (it, skip = []) => { const j = it.sets.findIndex((x, q) => !x.done && !skip.includes(q)); return `${(j < 0 ? it.sets.length : j) + 1}/${it.sets.length}セット目`; }; // skip：光っている（時間になった）セット
+    const pa = pkStage();
+    if (pa) {
+      const { p, it } = pa, name = nm(it), N = it.sets.length;
+      const rest = `休憩（目安${fmtSec(p.rs)}）`;
+      if (!pa.fin && p.pausedAt) return { paused: true, segs: [{ s: 0, e: 0, t: "一時停止中", n: name, acts: ["pause"] }] };
+      if (!pa.fin) {
+        const segs = pa.segs.map((g, q) => {
+          const s = p.t0 + pa.starts[q] * 1000, e = s + g.len * 1000, no = `${pa.js[g.k] + 1}/${N}セット目`;
+          if (g.ph === "prep") return { s, e, t: "準備", n: `${name} ${no}`, down: true, beep: true, acts: ["skip", "pause"] };
+          if (g.ph === "set") return { s, e, t: no, n: name, down: true, alarm: true, acts: ["done", "pause"] };
+          return { s, e, t: rest, n: name, down: true, restEnd: !!p.man, acts: ["done", "skip", "pause"] };
+        });
+        const end = p.t0 + (pa.starts[pa.segs.length - 1] + pa.segs[pa.segs.length - 1].len) * 1000;
+        if (p.man && p.tr) segs.push({ s: end, e: 0, t: "次", n: `${name} ${nextNo(it, pa.upJ.concat(pa.js))}`, acts: ["start", "done"] }); // ▶ で始める設定：休憩のあと待つ
+        else segs.push({ s: end, e: 0, t: rest, n: `${name}：完了を押す`, acts: ["done"] }); // 計り終わったあと
+        return { segs };
+      }
+    }
+    const k = nowIdx();
+    const it = k == null ? null : cur.items[k];
+    if (!it) return { segs: [] };
+    const name = nm(it), started = it.exId === cur.nowEx && Number.isFinite(cur.doingAt) && cur.doingAt >= restAtNow();
+    if (pa && pa.fin && pa.it === it && pa.p.man && pa.p.tr) return { segs: [{ s: 0, e: 0, t: "次", n: `${name} ${nextNo(it, pa.upJ)}`, acts: ["start", "done"] }] };
+    if (pa && pa.fin && pa.it === it && !(Number.isFinite(cur.doingAt) && cur.doingAt > pa.lastEnd)) {
+      return { segs: [{ s: pa.lastEnd, e: 0, t: `休憩（目安${fmtSec(pa.p.rs)}）`, n: `${name}：完了を押す`, acts: ["done"] }] };
+    }
+    if (it.part === "cardio") {
+      return { segs: [started ? { s: cur.doingAt, e: 0, t: name, n: "有酸素", acts: ["done"] } : { s: 0, e: 0, t: "次", n: name, acts: ["start"] }] };
+    }
+    const at = Number.isFinite(cur.restAt) ? cur.restAt : 0, rs = restSecOk();
+    if (Number.isFinite(cur.doingAt) && cur.doingAt >= at && it.exId === cur.nowEx) return { segs: [{ s: cur.doingAt, e: 0, t: "セット中", n: `${name} ${nextNo(it)}`, acts: ["done"] }] };
+    if (at && anyDone()) {
+      const e = at + rs * 1000;
+      return { segs: [{ s: at, e, t: `休憩（目安${fmtSec(rs)}）`, n: `次：${name} ${nextNo(it)}`, restEnd: true, acts: ["skip"] }, { s: e, e: 0, t: "セット中", n: `${name} ${nextNo(it)}`, acts: ["done"] }] };
+    }
+    return { segs: [{ s: 0, e: 0, t: "次", n: `${name} ${nextNo(it)}`, acts: ["start"] }] };
+  }
+  function nativeSync() {
+    if (!NATIVE) return;
+    let j = "";
+    try { j = JSON.stringify(nativeState()); } catch (e) { return; }
+    if (j === nativeLast) return;
+    nativeLast = j;
+    try { NATIVE.update(j); } catch (e) { /* 渡せなくても画面はそのまま */ }
+  }
+  // 通知のボタンを押した（Android アプリから呼ばれる）
+  window.spotterAction = (a) => {
+    if (!cur || !cur.items.length) return;
+    tickStat();
+    const pa = pkStage();
+    if (a === "start") { const k = nowIdx(); if (k != null) startItem(k); }
+    else if (a === "skip") skipNow();
+    else if (a === "pause") { if (pkOn()) pkToggle(); }
+    else if (a === "done") {
+      if (pa && !pa.fin && pa.segs[pa.s].ph === "set") { const i = cur.items.indexOf(pa.it), j = pa.js[pa.segs[pa.s].k]; if (!pa.it.sets[j].done) toggleSet(i, j); }
+      else if (pa) { const i = cur.items.indexOf(pa.it); pa.upJ.filter((j) => !pa.it.sets[j].done).forEach((j) => toggleSet(i, j)); } // プランクの休憩など：時間になったセットだけ（まだ計っていないセットは完了にしない）
+      else { const k = nowIdx(); if (k != null) { const j = cur.items[k].sets.findIndex((x) => !x.done); if (j >= 0) toggleSet(k, j); } }
+    }
+    tickStat();
+  };
   // 種目の並び：上のアイコンで選んだ種目（いまやる）→ まだの筋トレ → まだの有酸素 → 終わったもの
   const itemOrder = () => cur.items.map((_, i) => i).sort((a, b) => itemDone(cur.items[a]) - itemDone(cur.items[b])
     || (b === cur.focus) - (a === cur.focus) || (cur.items[a].part === "cardio") - (cur.items[b].part === "cardio") || a - b);
@@ -2261,9 +2383,10 @@ button { cursor: pointer; }
   // 休憩を始めた時刻と目安の秒（時計が戻ったときは今にそろえる。壊れた値は使わない）
   const restAtNow = () => (Number.isFinite(cur.restAt) ? Math.min(cur.restAt, Date.now()) : 0);
   const restSecOk = () => (Number.isFinite(cur.restSec) && cur.restSec > 0 && cur.restSec <= 3600 ? cur.restSec : 90);
+  let restRung = 0; // 休憩の終わりの音を鳴らした休憩（始めた時刻）
   function tickStat() {
     const el = $("#stat");
-    if (!cur || !cur.items.length) { el.hidden = true; return; } // 種目のない日（完全休息など）は出さない
+    if (!cur || !cur.items.length) { el.hidden = true; nativeSync(); return; } // 種目のない日（完全休息など）は出さない
     const pa = pkStage(); // プランクを計っている間は、右上と同じ段階を出す
     const pk = pa && !pa.fin ? pa : null;
     const k = pk ? cur.items.indexOf(pk.it) : nowIdx();
@@ -2274,7 +2397,8 @@ button { cursor: pointer; }
     if (it) n = ex.name.replace(/（.*）/, "");
     const started = it && it.exId === cur.nowEx && Number.isFinite(cur.doingAt) && cur.doingAt >= restAtNow(); // ▶ で始めた
     // プランクを ▶ で計り終わった（完了を押すまで）：最後のセットが終わった時から休憩
-    const pkFin = !pk && pa && pa.fin && pa.it === it && !(Number.isFinite(cur.doingAt) && cur.doingAt > pa.lastEnd); // 終わったあとに ▶ を押していなければ
+    const pkWait = !pk && pa && pa.fin && pa.p.man && pa.p.tr && pa.it === it; // ▶ で始める設定：休憩が終わって、次のセットを待っている
+    const pkFin = !pk && !pkWait && pa && pa.fin && pa.it === it && !(Number.isFinite(cur.doingAt) && cur.doingAt > pa.lastEnd); // 終わったあとに ▶ を押していなければ
     if (it && it.part === "cardio" && started) { cls = "doing"; l = n; t = fmtSec(Math.floor((Date.now() - Math.min(cur.doingAt, Date.now())) / 1000)); n = ""; }
     else if (it && it.part === "cardio") { cls = "wait cardio"; l = n; t = ""; n = aimText(it.rx).replace(/<\/?b>| /g, "") || "有酸素"; }
     else if (it && pk) {
@@ -2282,6 +2406,8 @@ button { cursor: pointer; }
       if (g.ph === "rest") { cls = "rest"; l = `休憩・目安${fmtSec(pk.p.rs)}`; t = fmtSec(Math.floor(pk.e - pk.starts[pk.s])); skip = "休憩を飛ばす"; }
       else { cls = "doing"; l = "セット中"; t = fmtSec(Math.floor(pk.e - pk.starts[g.ph === "prep" ? pk.s : pk.s - 1])); if (g.ph === "prep") skip = "3・2・1を飛ばす"; }
       n = "";
+    } else if (it && pkWait) {
+      cls = "wait"; l = "次";
     } else if (it && pkFin) {
       cls = "rest"; l = `休憩・目安${fmtSec(pa.p.rs)}`; t = fmtSec(Math.floor(Math.max(0, Date.now() - pa.lastEnd) / 1000)); n = "";
     } else if (it) {
@@ -2289,6 +2415,11 @@ button { cursor: pointer; }
       const sec = at && anyDone() ? (Date.now() - at) / 1000 : started ? 0 : -1;
       // トレーニング中：休憩中に ▶ を押した時刻か、目安を過ぎた時刻から（ここでは保存しない。別のタブの記録を上書きしないため）
       const doingFrom = Number.isFinite(cur.doingAt) && cur.doingAt >= at ? Math.min(cur.doingAt, Date.now()) : sec >= rs ? at + rs * 1000 : 0;
+      // 休憩の目安になった：「ビー」（▶・⏭ で先に始めたときは鳴らさない。Android アプリではアプリ側が鳴らす）
+      if (at && sec >= rs && sec < rs + 5 && !(Number.isFinite(cur.doingAt) && cur.doingAt >= at) && restRung !== at) {
+        restRung = at;
+        if (!NATIVE) restEnd();
+      }
       if (sec < 0) { cls = "wait"; l = "次"; }
       else if (doingFrom) { cls = "doing"; l = "セット中"; t = fmtSec(Math.floor((Date.now() - doingFrom) / 1000)); n = ""; }
       else { cls = "rest"; l = `休憩・目安${fmtSec(rs)}`; t = fmtSec(Math.floor(sec)); n = ""; skip = "休憩を飛ばして次のセットへ"; }
@@ -2308,6 +2439,7 @@ button { cursor: pointer; }
     }
     if (el.dataset.t !== t) { el.dataset.t = t; $("#statT").innerHTML = t; }
     $("#statN").textContent = n;
+    nativeSync();
   }
 
   // ── 毎日の早歩き（スタートで10分タイマー。夕方までにしていなければ促す） ──
@@ -2322,6 +2454,8 @@ button { cursor: pointer; }
   const walkByCardio = (iso) => !walks[iso] && cardioMinOn(iso) >= WALK.min;
   const walkDoneOn = (iso) => !!walks[iso] || cardioMinOn(iso) >= WALK.min;
   const walkedToday = () => walkDoneOn(todayIso());
+  // 早歩きをしない日：休みの日（完全休息・「できない」でお休みにした日）と、家でやる日（雨の日）
+  const restToday = () => (cur && cur.date === todayIso() ? (cur.type === "rest" && cur.skip !== "enough") || cur.type === "off" : ["rest", "off"].includes(planFor(todayIso()).type));
   const walk = { end: 0, id: 0 };
   function startWalk() {
     walk.end = Date.now() + WALK.min * 60000;
@@ -2343,7 +2477,7 @@ button { cursor: pointer; }
     }
   }
   function checkSteps() {
-    if (new Date().getHours() < 17 || walkedToday()) return;
+    if (new Date().getHours() < 17 || walkedToday() || restToday()) return;
     if (load(LS.nudge, "") === todayIso()) return;
     save(LS.nudge, todayIso());
     notify("今日の早歩きがまだです", `${WALK.min}分、${WALK.speed}で歩きましょう`);
@@ -2561,7 +2695,7 @@ button { cursor: pointer; }
   const WP_LABEL = { cardio: "有酸素", rest: "休み", off: "家で", skip: "お休み" };
   function weekPlan(off) {
     const today = todayIso();
-    const mon = isoAdd(formatDateISO(mondayOf(new Date())), off * 7);
+    const mon = isoAdd(formatDateISO(mondayOf(dayDate())), off * 7);
     const end = isoAdd(mon, 6);
     const doneOnDay = (d) => logs.filter((s) => s.date === d && ["strength", "cardio", "home"].includes(sessionType(s)));
     const plan = {};
@@ -2610,6 +2744,7 @@ button { cursor: pointer; }
   // 早歩きのカード（速さはこちらで指示、時間は目安を出して本人が入れる。タイマーも使える）
   let walkMin = WALK.min;
   function stepsHTML() {
+    if (restToday()) return "";
     const done = walkedToday();
     const running = walk.end > Date.now();
     const got = walks[todayIso()];
@@ -2630,7 +2765,7 @@ button { cursor: pointer; }
     setTimeout(ftTick, 0); // タイマーの表示を今の状態に
     setTimeout(tickStat, 0);
     ensureToday();
-    const now = new Date();
+    const now = dayDate(); // 表示する日付（朝4時まで前の日）
     const today = todayIso();
     const t = cur.type;
     const doneItems = cur.items.filter(itemDone).length;
@@ -2640,7 +2775,7 @@ button { cursor: pointer; }
       : `<span class="dh-parts">${cur.skip ? SKIP_LABEL[cur.skip] : t === "cardio" ? "有酸素だけの日" : t === "off" ? "雨の日・家でやる" : "完全休息の日"}</span>`;
     const tags = [cur.mode && MODES[cur.mode] && cur.mode !== "normal" ? MODES[cur.mode].name : "", cur.optional ? "任意" : "", cur.override ? "手で変更" : ""].filter(Boolean).map((x) => `<span class="dh-mode">${x}</span>`).join("");
     // 夕方になっても歩数が少ない日は、いちばん上で促す
-    const walkNudge = now.getHours() >= 17 && !walkedToday() ? `<p class="nudge">夕方です。早歩き${WALK.min}分（${WALK.speed}）がまだです</p>` : "";
+    const walkNudge = new Date().getHours() >= 17 && !walkedToday() && !restToday() ? `<p class="nudge">夕方です。早歩き${WALK.min}分（${WALK.speed}）がまだです</p>` : "";
     // 週1回：体重を測る日
     const lastBody = body.length ? body.map((b) => b.date).sort().pop() : null;
     const bodyNudge = !lastBody || daysBetween(lastBody, today) >= 7 ? `<button type="button" class="nudge link-like" data-act="goto-body">今日は体重を測る日 ›</button>` : "";
@@ -2665,7 +2800,7 @@ button { cursor: pointer; }
     } else if (t === "rest" && cur.skip) {
       main = `<div class="rest-day skip"><b>${cur.skip === "cant" ? "今日はお休み" : "今日はここまで"}</b><span>${cur.skip === "cant" ? "無理せず休みましょう" : "おつかれさま"}</span></div>`;
     } else if (t === "rest") {
-      main = `<div class="rest-day"><b>今日は体を休める日</b><span>早歩き${WALK.min}分だけやりましょう</span></div>`;
+      main = `<div class="rest-day"><b>今日は体を休める日</b><span>しっかり休みましょう</span></div>`;
     } else if (cur.items.length) {
       main = `<div class="list">${orderIdx.map((i) => card(cur.items[i], i)).join("")}</div>
         <button type="button" class="btn primary block" data-act="finish">記録して終える</button>`;
@@ -2881,7 +3016,7 @@ button { cursor: pointer; }
   }
 
   function renderLog() {
-    const today = new Date();
+    const today = dayDate();
     today.setHours(0, 0, 0, 0);
     const tIso = formatDateISO(today);
     const byDate = {};
@@ -3060,6 +3195,7 @@ button { cursor: pointer; }
       <div class="card"><h3>今日の内容</h3><div class="dt-grid">${dtypes}</div></div>
       <div class="card"><h3>コース</h3><div class="courses">${courses}</div></div>
       <div class="card"><h3>1回の時間</h3><div class="chips">${MINUTES.map((m) => chip("minutes", m, `<span class="n">${m}</span>分`, settings.minutes === m)).join("")}</div></div>
+      <div class="card"><h3>プランクの2セット目から</h3><div class="chips">${chip("pk-auto", "1", "休憩のあと自動で始める", settings.pkAuto)}${chip("pk-auto", "0", "▶ を押して始める", !settings.pkAuto)}</div></div>
       <div class="card"><h3>通知（右上のタイマー・早歩き）</h3>
         ${perm === "granted" ? '<p class="fine">✓ オン</p>' : perm === "unsupported" ? '<p class="fine">この画面では通知を使えません（アプリ版で使えます）</p>' : `<button type="button" class="btn" data-act="notify-on">通知をオンにする</button>`}</div>
       <div class="card"><h3>ジムと使える器具</h3><div class="courses">${gyms}</div></div>
@@ -3255,6 +3391,10 @@ button { cursor: pointer; }
         courseOpen = courseOpen === t.dataset.v ? null : t.dataset.v;
         renderSettings();
         break;
+      case "pk-auto":
+        settings.pkAuto = t.dataset.v === "1";
+        saveSettings(); renderSettings();
+        break;
       case "minutes":
         if (tab === "settings") { settings.minutes = Number(t.dataset.v); settingsChanged(); renderSettings(); break; }
         requestRegen(() => { settings.minutes = Number(t.dataset.v); saveSettings(); });
@@ -3292,18 +3432,9 @@ button { cursor: pointer; }
         saveCur(); renderMenu();
         break;
       }
-      case "check": {
-        const st = cur.items[i].sets[j];
-        st.done = !st.done;
-        if (st.done) cur.lastAt = Date.now();
-        if (cur.focus === i && itemDone(cur.items[i])) cur.focus = null;
-        if (st.done && !cur.startedAt) cur.startedAt = Date.now();
-        if (st.done) pkSkip(cur.items[i], j); // 計っているセットなら、そこで打ち切って次の段階へ
-        pkAck(cur.items[i], [j]); // 光っていた完了ボタンは押したら消える
-        if (st.done) markRest(i); else clearRest(); // セットを終えたら、上のバーが休憩中になる
-        saveCur(); renderMenu();
+      case "check":
+        toggleSet(i, j);
         break;
-      }
       case "check-all": {
         const it = cur.items[i];
         const all = itemDone(it);
@@ -3498,7 +3629,12 @@ button { cursor: pointer; }
   renderMenu();
   // 開き直した：音の種類を元に戻し、計っている途中なら時刻から今の段階を出して続ける（音はタップするまで鳴らせない）
   try { if (navigator.audioSession && navigator.audioSession.type === "playback") navigator.audioSession.type = "auto"; } catch (e) { /* 対応していない端末 */ }
-  if (pkOn()) { pkNeedTap = !cur.pk.pausedAt; pkRun(); pkLoop(); }
+  if (pkOn()) { pkNeedTap = !cur.pk.pausedAt && !NATIVE; pkRun(); pkLoop(); }
+  // Android アプリ：画面を閉じている間に通知のボタンで押した操作を入れて、いまの状態を通知に渡す
+  if (NATIVE) {
+    try { JSON.parse(NATIVE.takeActions() || "[]").forEach((a) => window.spotterAction(a)); } catch (e) { /* なくても続ける */ }
+    nativeSync();
+  }
   // 起動時のロゴ：1.8秒（動きを減らす設定の時は0.6秒）で消える。押すとすぐ消える
   const splash = $("#splash");
   if (splash) {
