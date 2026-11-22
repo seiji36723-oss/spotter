@@ -118,7 +118,7 @@ public class SpotterService extends Service {
       JSONObject g = segs.optJSONObject(q);
       if (g == null) continue;
       long s = g.optLong("s"), e = g.optLong("e");
-      if (g.optBoolean("beep")) for (int k = 0; k < 3; k++) { long t = s + k * 1000L; if (t <= now - grace) fired.add(t); }
+      if (g.optBoolean("beep")) for (int k = 0; k < 5; k++) { long t = s + k * 1000L; if (t <= now - grace) fired.add(t); }
       if ((g.optBoolean("alarm") || g.optBoolean("restEnd")) && e > 0 && e <= now) fired.add(-e);
     }
   }
@@ -193,8 +193,8 @@ public class SpotterService extends Service {
         JSONObject g = segs.optJSONObject(q);
         if (g == null) continue;
         long s = g.optLong("s"), e = g.optLong("e");
-        if (g.optBoolean("beep")) {
-          for (int k = 0; k < 3; k++) {
+        if (g.optBoolean("beep")) { // セットに入るまでの「チ、チ」（休憩のあとは最初の1回が休憩の終わりの「ビー」なので beepFrom=1）
+          for (int k = g.optInt("beepFrom", 0); k < 5; k++) {
             long t = s + k * 1000L;
             if (e > 0 && t >= e) break;
             if (t <= now && now - t < 1500 && fired.add(t)) beep(1);
@@ -202,7 +202,7 @@ public class SpotterService extends Service {
           }
         }
         if (g.optBoolean("alarm") && e > 0) {
-          if (e <= now && now - e < 20000 && fired.add(-e)) { loud(new int[] { 3000 }, 1050); vibrate(new long[] { 0, 400, 150, 400, 150, 400, 150, 400 }); }
+          if (e <= now && now - e < 20000 && fired.add(-e)) vibrate(new long[] { 0, 300 }); // セットの終わり：音はなし、短く振動だけ
           if (e > now) next = Math.max(next, e);
         }
         if (g.optBoolean("restEnd") && e > 0) { // 休憩の目安になった
@@ -246,7 +246,7 @@ public class SpotterService extends Service {
   }
 
   // 大きめの音（アラームの音量。どれも同じ大きさで、長さで聞き分ける）：ms = { 鳴らす, 休む, 鳴らす, … } のミリ秒
-  // プランクの時間：{ 3000 }・1050Hz（ピーーー）、休憩の終わり：{ 1000 }・520Hz（低めのビー）
+  // 休憩の終わり：{ 1000 }・520Hz（低めのビー）
   void loud(int[] ms, int hz) {
     final int rate = 44100, period = rate / hz;
     int total = 0;
