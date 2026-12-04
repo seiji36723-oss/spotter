@@ -1829,7 +1829,7 @@ button { cursor: pointer; }
     // 同じ重さで、いちばん少なかったセットを少し増やす
     const reps = Array.from({ length: nSets }, (_, j) => Math.min(hi, lastR[Math.min(j, lastR.length - 1)]));
     const k = reps.indexOf(Math.min(...reps));
-    if (reps[k] < hi || (!weighted(ex) && ex.unit !== "sec")) reps[k] += inc; // 秒の種目（プランク）は60秒で止める
+    if (reps[k] < hi || (!weighted(ex) && ex.unit !== "sec")) reps[k] = ex.unit === "sec" ? Math.min(hi, reps[k] + inc) : reps[k] + inc; // 秒の種目（プランク）は60秒で止める（58秒から5秒足しても60秒まで）
     const total = reps.reduce((a, r) => a + r, 0);
     return mk(lastW, reps, `前回 ${wStr}${repStr} → 今日は<b>合計${total}${u}</b>以上`);
   }

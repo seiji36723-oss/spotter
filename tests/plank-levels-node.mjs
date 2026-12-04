@@ -28,6 +28,8 @@ function next(logs) { T.setLogs(logs); const it = T.makeItem(T.EX.plank, 'abs', 
 const cases = [
   [[day(ago(2), [pl([45, 40])])], '45・40', r => r.ex === 'plank' && r.reps.join() === '45,45'],
   [[day(ago(2), [pl([60, 55])])], '60・55（いまのセージさん）', r => r.ex === 'plank' && r.reps.join() === '60,60'],
+  [[day(ago(2), [pl([58, 56])])], '58・56（5秒足しても60秒まで）', r => r.ex === 'plank' && r.reps.join() === '58,60'],
+  [[day(ago(2), [pl([60, 58])])], '60・58', r => r.ex === 'plank' && r.reps.join() === '60,60'],
   [[day(ago(2), [pl([60, 60])])], '60・60', r => r.ex === 'plank' && r.reps.join() === '60,60,40'],
   [[day(ago(2), [pl([60, 60, 50])])], '60・60・50', r => r.ex === 'plank' && r.reps.join() === '60,60,55'],
   [[day(ago(2), [pl([60, 60, 60])])], '60・60・60', r => r.ex === 'plank_leg' && r.reps.join() === '30,30,30'],
