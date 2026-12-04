@@ -5,7 +5,7 @@ const html = fs.readFileSync(process.argv[2], 'utf8');
 const start = html.indexOf('<script>') + 8, end = html.indexOf('</script>', start);
 let js = html.slice(start, end);
 const tail = js.lastIndexOf('})();');
-js = js.slice(0, tail) + `globalThis.__t = { plankStep, makeItem, exCardHTML, setPlankLevel, swapItem, lvHTML,
+js = js.slice(0, tail) + `globalThis.__t = { plankStep, makeItem, exCardHTML, swapItem,
   pkStart, pkTick, setLogs: (l) => { logs = l; }, setCur: (c) => { cur = c; }, getCur: () => cur, EX, todayIso, settings };\n` + js.slice(tail);
 const any = () => new Proxy(function () {}, { get: (t, k) => k === Symbol.toPrimitive ? () => '' : k === 'length' ? 0 : k === Symbol.iterator ? function* () {} : (k === 'then' ? (() => any()) : any()), apply: () => any(), construct: () => any(), set: () => true });
 const store = {}; const els = {}; const vib = [];
@@ -39,28 +39,19 @@ const cases = [
   [[day(ago(2), [pl([60, 60, 60], 'plank_arm')])], '片手 60・60・60', r => r.ex === 'plank_x' && r.reps.join() === '30,30,30'],
   [[day(ago(2), [pl([60, 60, 60], 'plank_x')])], '片手片足 60・60・60（いちばん上）', r => r.ex === 'plank_x' && r.reps.every(x => x === 60)],
   [[day(ago(5), [pl([60, 60, 60], 'plank_leg')]), day(ago(2), [pl([40, 40, 40])])], '片足のあと、ふつう 40・40・40 に戻した', r => r.ex === 'plank' && r.reps.join() === '45,40,40'],
-  [[day(ago(2), [pl([30, 25], 'plank_leg')])], '自分で選んだ片足 30・25（2セット）', r => r.ex === 'plank_leg' && r.reps.join() === '30,30'],
+  [[day(ago(2), [pl([30, 25], 'plank_leg')])], '片足 30・25（2セット）', r => r.ex === 'plank_leg' && r.reps.join() === '30,30'],
   [[day(ago(2), [pl([60, 60], 'plank_leg')])], '片足 60・60（2セット）', r => r.ex === 'plank_leg' && r.reps.join() === '60,60,40'],
 ];
 console.log('【自動の進め方】前回 → 今日');
 for (const [logs, label, check] of cases) { const r = next(logs); ok(check(r), `${label} → ${NM[r.ex]}${r.mix ? `(最後${r.mix}秒)` : ''} ${r.reps.join('・')}秒「${r.text}」`); }
-console.log('【難易度を選ぶ】');
+console.log('【カード】');
 T.setLogs([day(ago(2), [pl([60, 55])])]);
-const item = T.makeItem(T.EX.plank, 'abs', 'abs', 2, false);
 const base = () => ({ ver: 6, date: today, type: 'strength', course: T.settings.course || 'belly', gym: T.settings.gym || 'choco', createdAt: Date.now(), focus: null });
-T.setCur({ ...base(), items: [item] });
-let h = T.exCardHTML(T.getCur().items[0], 0);
-const chips = [...h.matchAll(/data-act="pk-lv" data-i="0" data-v="(\w+)" aria-pressed="(\w+)">([^<]+)</g)].map(m => [m[1], m[2], m[3]]);
-ok(chips.length === 4 && chips[0][1] === 'true', `カードに難易度4つ：${chips.map(c => c[2] + (c[1] === 'true' ? '●' : '')).join(' / ')}`);
-T.setPlankLevel(0, 'plank_leg'); let it = T.getCur().items[0];
-ok(it.exId === 'plank_leg' && it.sets.map(s => s.r).join() === '30,30', `片足上げを選ぶ → ${NM[it.exId]} ${it.sets.map(s => s.r).join('・')}秒「${it.sug.text.replace(/<[^>]+>/g, '')}」`);
-T.setPlankLevel(0, 'plank'); it = T.getCur().items[0];
-ok(it.exId === 'plank' && it.sets.map(s => s.r).join() === '60,60', `ふつうに戻す → ${it.sets.map(s => s.r).join('・')}秒`);
-T.setPlankLevel(0, 'plank_x'); it = T.getCur().items[0]; it.sets[0].done = true;
-h = T.exCardHTML(it, 0);
-ok(!/pk-lv/.test(h), '1セット終えたら難易度は出ない');
-T.setPlankLevel(0, 'plank'); ok(T.getCur().items[0].exId === 'plank_x', '終えたあとは変えられない');
-T.setCur({ ...base(), items: [T.makeItem(T.EX.plank, 'abs', 'abs', 2, false), T.makeItem(T.EX.ab_crunch, 'abs', 'abs', 2, false)] });
-ok(!/pk-lv/.test(T.exCardHTML(T.getCur().items[1], 1)), 'プランク以外のカードには出ない');
+T.setCur({ ...base(), items: [T.makeItem(T.EX.plank, 'abs', 'abs', 2, false)] });
+const h = T.exCardHTML(T.getCur().items[0], 0);
+ok(h.includes('プランク') && !/pk-lv|難易度/.test(h), 'プランクのカードに難易度ボタンは出ない（自動で上がるだけ）');
+T.setLogs([day(ago(2), [pl([60, 60, 60])])]);
+T.setCur({ ...base(), items: [T.makeItem(T.EX.plank, 'abs', 'abs', 2, false)] });
+ok(T.exCardHTML(T.getCur().items[0], 0).includes('片足上げプランク'), '3セット×60秒の次の日は、カードが片足上げプランクになる');
 
 console.log(fails ? `\n失敗 ${fails}件` : '\nすべて通過');
