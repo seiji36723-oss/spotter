@@ -765,8 +765,6 @@ button { cursor: pointer; }
 .set-row.done .field select { opacity: .5; }
 
 .ex-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; }
-.pk-lv { display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; } /* プランクの難易度 */
-.pk-lv .chip { padding: 5px 10px; font-size: 12px; }
 .ex-actions .spacer { flex: 1; }
 .tips summary { cursor: pointer; font-size: 13px; font-weight: 700; color: var(--muted); padding: 4px 0; }
 .tips ul { margin: 4px 0 0; padding-left: 1.2em; font-size: 13.5px; }
@@ -1844,7 +1842,6 @@ button { cursor: pointer; }
   // （2分を超えるとフォームを保つ練習になってしまうので、秒数は伸ばし続けない）
   // 難易度：プランク → 片足上げ → 片手上げ → 片手片足上げ。カードの「難易度」で自分でも選べて、次からは前回選んだ難易度で続ける
   const PK_LV = ["plank", "plank_leg", "plank_arm", "plank_x"];
-  const PK_LV_SHORT = { plank: "ふつう", plank_leg: "片足上げ", plank_arm: "片手上げ", plank_x: "片手片足" };
   const isPlank = (id) => PK_LV.includes(id);
   // いちばん最近やったプランクの仲間
   function plankLast() {
@@ -1864,9 +1861,8 @@ button { cursor: pointer; }
     if (r.length >= 2 && r.every((x) => x >= 60)) return { id: last.exId, n: Math.max(nSets, 3), add: true };
     return { id: last.exId, n: nSets };
   }
-  // pick：「難易度」で選んだプランク（自動の進め方を使わない）
-  function makeItem(ex0, part, role, nSets, optional, pick) {
-    const ps = !pick && ex0.id === "plank" ? plankStep(nSets) : null;
+  function makeItem(ex0, part, role, nSets, optional) {
+    const ps = ex0.id === "plank" ? plankStep(nSets) : null;
     if (ps) { ex0 = EX[ps.id]; nSets = ps.n; }
     const rng = course().range;
     const ex = rng && weighted(ex0) && !ex0.acc && ex0.part !== "abs" ? { ...ex0, range: rng } : ex0; // コースの回数の目安を使う
@@ -1878,10 +1874,6 @@ button { cursor: pointer; }
     if (ps && ps.first) { // 次の難易度に進む：30秒から
       t.reps = t.reps.map(() => 30);
       t.text = `${EX[ps.from].name} 3セット×60秒できた → <b>${ex.name}</b>へ（30秒から・セットごとに左右を替える）`; t.up = true;
-    }
-    if (pick && pick !== "plank" && !perfHistory(pick, 1).length) { // 自分で選んだ、まだやったことのない難易度：30秒から
-      t.reps = t.reps.map(() => 30);
-      t.text = `<b>${ex.name}</b>：はじめは30秒から。形がくずれたら、そこで止める`;
     }
     return {
       exId: ex.id, part, role, optional: !!optional,
@@ -2007,17 +1999,6 @@ button { cursor: pointer; }
     saveCur();
     renderMenu();
     toast(`${EX[it.exId].name} → ${EX[cur.items[i].exId].name}`);
-  }
-
-  // プランクの難易度を選ぶ（セット数はそのまま）
-  function setPlankLevel(i, id) {
-    const it = cur.items[i];
-    if (!it || !isPlank(it.exId) || !isPlank(id) || it.exId === id) return;
-    if (it.sets.some((x) => x.done) || pkOn()) { toast("始めたあとは難易度を変えられません"); return; }
-    cur.items[i] = makeItem(EX[id], it.part, it.role, it.sets.length, it.optional, id);
-    saveCur();
-    renderMenu();
-    toast(`${EX[it.exId].name} → ${EX[id].name}`);
   }
 
   // ── アドバイス（体重と重さの変化から） ──
@@ -2625,11 +2606,6 @@ button { cursor: pointer; }
     const dr = sumR(sets) - sumR(prevSets);
     return dr ? { up: dr > 0, text: `${dr > 0 ? "+" : "−"}${Math.abs(dr)}${u}` } : { up: false, text: "前回と同じ" };
   }
-  // プランクの「難易度」：まだ1セットも終えていない間だけ選べる
-  function lvHTML(it, i) {
-    if (!isPlank(it.exId) || it.sets.some((x) => x.done) || (cur.pk && cur.pk.exId === it.exId && pkOn())) return "";
-    return `<div class="pk-lv"><span class="w-label">難易度</span><div class="chips">${PK_LV.map((id) => chip("pk-lv", id, PK_LV_SHORT[id], id === it.exId).replace('data-act="pk-lv"', `data-act="pk-lv" data-i="${i}"`)).join("")}</div></div>`;
-  }
   // 種目カード（全部を一度に並べる。どの順番からやってもよい）
   function exCardHTML(it, i) {
     const ex = EX[it.exId];
@@ -2669,7 +2645,6 @@ button { cursor: pointer; }
       <div class="ex-body">
         ${prev}
         ${wRow}
-        ${lvHTML(it, i)}
         <div class="sets">${it.sets.map((_, j) => setRowHTML(it, i, j)).join("")}</div>
         ${allBtn}
         <div class="ex-actions">
@@ -3531,9 +3506,6 @@ button { cursor: pointer; }
         break;
       case "swap":
         swapItem(i);
-        break;
-      case "pk-lv":
-        setPlankLevel(i, t.dataset.v);
         break;
       case "finish":
         finishSession();
