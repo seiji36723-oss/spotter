@@ -1,4 +1,4 @@
-// プランクの音（5秒の「チ」・休憩の終わりのビー・セットの終わりは音なし）と、伸ばし方（60秒まで→3セット目→片足上げ）
+// プランクの音（5秒の「チ」・休憩の終わりのビー・セットの終わりは音なし）と、伸ばし方（60秒まで→3セット目→片足上げ→片手上げ→片手片足）、難易度を自分で選ぶ
 const { chromium } = await import(process.argv[2] + '/playwright/index.mjs');
 const BASE = process.argv[3] || 'http://localhost:8765/kaitei/';
 const P = BASE.includes('kaitei') ? 'kaitei_' : '';
@@ -90,8 +90,8 @@ const log = (sets, ex = 'plank', date = '2026-10-23') => [{ v: 5, id: 's' + date
 async function plankItem(logs) {
   for (const t of ['2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29']) {
     const p = await page({ logs, time: t + 'T10:00:00+09:00' });
-    const c = await p.cur(); const it = c.items.find(x => x.exId === 'plank' || x.exId === 'plank_leg');
-    const name = it && (await p.locator('.now').filter({ hasText: it.exId === 'plank_leg' ? '片足上げ' : 'プランク' }).first().innerText().catch(() => ''));
+    const c = await p.cur(); const it = c.items.find(x => /^plank/.test(x.exId));
+    const name = it && (await p.locator('.now').filter({ hasText: 'プランク' }).first().innerText().catch(() => ''));
     const errs = p.errs; await p.ctx.close();
     if (it) return { ex: it.exId, reps: it.sets.map(s => s.r), text: it.sug.text.replace(/<[^>]+>/g, ''), errs, card: name };
   }
@@ -104,11 +104,40 @@ const cases = [
   [log([60, 60, 50]), 'プランク 60・60・50秒', (r) => r.ex === 'plank' && r.reps.join() === '60,60,55'],
   [log([60, 60, 60]), 'プランク 60・60・60秒（3セットとも60秒）', (r) => r.ex === 'plank_leg' && r.reps.join() === '30,30,30' && /片足上げプランク/.test(r.text)],
   [log([30, 30, 30], 'plank_leg'), '片足上げ 30・30・30秒', (r) => r.ex === 'plank_leg' && r.reps.join() === '35,30,30'],
-  [log([60, 60, 60], 'plank_leg'), '片足上げ 60・60・60秒', (r) => r.ex === 'plank_leg' && r.reps.every(x => x === 60)],
+  [log([60, 60, 60], 'plank_leg'), '片足上げ 60・60・60秒', (r) => r.ex === 'plank_arm' && r.reps.join() === '30,30,30' && /片手上げプランク/.test(r.text)],
+  [log([45, 40, 40], 'plank_arm'), '片手上げ 45・40・40秒', (r) => r.ex === 'plank_arm' && r.reps.join() === '45,45,40'],
+  [log([60, 60, 60], 'plank_arm'), '片手上げ 60・60・60秒', (r) => r.ex === 'plank_x' && r.reps.join() === '30,30,30'],
+  [log([60, 60, 60], 'plank_x'), '片手片足 60・60・60秒（いちばん上）', (r) => r.ex === 'plank_x' && r.reps.every(x => x === 60)],
+  [log([40, 40, 40], 'plank').concat(log([60, 60, 60], 'plank_leg', '2026-10-20')), '前に片足上げ、最近ふつうに戻した', (r) => r.ex === 'plank' && r.reps.join() === '45,40,40'],
 ];
 for (const [logs, label, check] of cases) {
   const r = await plankItem(logs);
   ok(r && check(r) && !r.errs.length, `前回 ${label} → 今日 ${r ? `${r.ex === 'plank_leg' ? '片足上げプランク' : 'プランク'} ${r.reps.join('・')}秒「${r.text}」` : '（プランクなし）'}`);
+}
+const NM = { plank: 'プランク', plank_leg: '片足上げ', plank_arm: '片手上げ', plank_x: '片手片足' };
+console.log('【難易度を自分で選ぶ】');
+for (const t of ['2026-10-26', '2026-10-27', '2026-10-28', '2026-10-29']) {
+  const p = await page({ logs: log([60, 55]), time: t + 'T10:00:00+09:00' });
+  let c = await p.cur(); const pi = c.items.findIndex(x => x.exId === 'plank');
+  if (pi < 0) { await p.ctx.close(); continue; }
+  const chips = p.locator(`[data-act=pk-lv][data-i="${pi}"]`);
+  ok(await chips.count() === 4, `カードに難易度が4つ（${(await chips.allInnerTexts()).join('・')}）`);
+  ok(await p.locator(`[data-act=pk-lv][data-i="${pi}"][aria-pressed=true]`).innerText() === 'ふつう', 'いまは「ふつう」');
+  await p.locator(`[data-act=pk-lv][data-i="${pi}"][data-v=plank_leg]`).click(); await p.ctx.clock.runFor(300);
+  c = await p.cur(); let it = c.items[pi];
+  ok(it.exId === 'plank_leg' && it.sets.map(s => s.r).join() === '30,30', `片足上げを選ぶ → ${NM[it.exId]} ${it.sets.map(s => s.r).join('・')}秒（セット数はそのまま）`);
+  await p.locator(`[data-act=add-set][data-i="${pi}"]`).click(); await p.ctx.clock.runFor(300);
+  c = await p.cur(); ok(c.items[pi].sets.length === 3, '＋セットで3セット目を足せる');
+  await p.locator(`[data-act=pk-lv][data-i="${pi}"][data-v=plank]`).click(); await p.ctx.clock.runFor(300);
+  c = await p.cur(); it = c.items[pi];
+  ok(it.exId === 'plank' && it.sets.map(s => s.r).join() === '60,60,60', `ふつうに戻す → ${it.sets.map(s => s.r).join('・')}秒`);
+  await p.locator(`[data-act=pk-lv][data-i="${pi}"][data-v=plank_x]`).click(); await p.ctx.clock.runFor(300);
+  await p.locator(`[data-act=check][data-i="${pi}"][data-j="0"]`).click(); await p.ctx.clock.runFor(300);
+  ok(await p.locator(`[data-act=pk-lv][data-i="${pi}"]`).count() === 0, '1セット終えたら難易度は隠れる');
+  await p.screenshot({ path: '/tmp/pk-after.png' });
+  ok(p.errs.length === 0, 'エラーなし ' + p.errs.join(';'));
+  await p.ctx.close();
+  break;
 }
 console.log(fails ? `\n失敗 ${fails}件` : '\nすべて通過');
 await b.close();
